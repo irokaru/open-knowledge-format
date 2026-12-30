@@ -357,6 +357,64 @@ def test_validate_counts_a_computation_inside_a_longer_fence_once(tmp_path: Path
     assert "W112" not in codes and "W126" not in codes
 
 
+def test_validate_ignores_deeper_nested_fences_in_prose(tmp_path: Path):
+    _write(
+        tmp_path,
+        "doc.md",
+        "---\ntype: Reference\n---\n\n"
+        "`````markdown\n"
+        "````md\n"
+        "```md\n"
+        "[x](inside.md)\n"
+        "```\n"
+        "````\n"
+        "[z](also-inside.md)\n"
+        "`````\n\n"
+        "[y](outside.md)\n",
+    )
+    findings = json.loads(_run(VALIDATE, str(tmp_path), "--json").stdout)["findings"]
+    w115 = [f for f in findings if f["code"] == "W115"]
+    assert len(w115) == 1
+    assert "outside.md" in w115[0]["message"]
+
+
+@pytest.mark.parametrize("length", [4, 5, 6])
+def test_validate_accepts_a_longer_closing_fence_for_any_length(tmp_path: Path, length: int):
+    opener = "`" * length
+    closer = "`" * (length + 1)
+    _write(
+        tmp_path,
+        "doc.md",
+        "---\ntype: Reference\n---\n\n"
+        f"{opener}md\n"
+        "[inside](inside.md)\n"
+        f"{closer}\n\n"
+        "[after](after.md)\n",
+    )
+    findings = json.loads(_run(VALIDATE, str(tmp_path), "--json").stdout)["findings"]
+    w115 = [f for f in findings if f["code"] == "W115"]
+    assert len(w115) == 1
+    assert "after.md" in w115[0]["message"]
+
+
+def test_validate_counts_a_computation_inside_a_five_backtick_fence_once(tmp_path: Path):
+    _write(
+        tmp_path,
+        "computations/revenue.md",
+        "---\ntype: Attested Computation\nruntime: sqlite\n---\n\n"
+        "# Computation\n\n"
+        "`````sql\n"
+        "````\n"
+        "```\n"
+        "SELECT 1\n"
+        "```\n"
+        "````\n"
+        "`````\n",
+    )
+    codes = _codes(_run(VALIDATE, str(tmp_path), "--json"))
+    assert "W112" not in codes and "W126" not in codes
+
+
 def test_validate_resolves_bare_paths_from_the_file_directory(tmp_path: Path):
     concept = (
         "---\ntype: Attested Computation\nruntime: sqlite\n"

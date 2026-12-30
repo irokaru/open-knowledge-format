@@ -56,6 +56,7 @@ SPDX_RE = re.compile(r"^[A-Za-z0-9.+-]+( (AND|OR|WITH) [A-Za-z0-9.+-]+)*$")
 LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 FOOTNOTE_RE = re.compile(r"\[\^([^\]\s]+)\]")
 INLINE_CODE_RE = re.compile(r"`[^`]*`")
+FENCE_RE = re.compile(r"(`{3,}|~{3,})(.*)$")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 BOM = "\ufeff"
@@ -165,28 +166,22 @@ def starts_with_frontmatter(text: str) -> bool:
     return bool(lines) and lines[0].rstrip("\r") == "---"
 
 
-def _fence_marker(line: str) -> tuple[str, int, str] | None:
-    """Return (character, run length, remainder) for a fence-like line."""
+def _fence_marker(line: str) -> tuple[str, str] | None:
+    """Return (fence run, trailing text) for a CommonMark opening fence line."""
     # Keep the existing lstrip-based indentation handling; container-aware
     # CommonMark indentation is a separate limitation.
-    stripped = line.lstrip()
-    if not stripped or stripped[0] not in "`~":
+    match = FENCE_RE.match(line.lstrip())
+    if match is None:
         return None
-    char = stripped[0]
-    length = len(stripped) - len(stripped.lstrip(char))
-    if length < 3:
+    run, rest = match.groups()
+    if run[0] == "`" and "`" in rest:
         return None
-    return char, length, stripped[length:]
+    return run, rest
 
 
-def _opens_fence(marker: tuple[str, int, str]) -> bool:
-    char, _, rest = marker
-    return char == "~" or "`" not in rest
-
-
-def _closes_fence(marker: tuple[str, int, str], fence: tuple[str, int]) -> bool:
-    char, length, rest = marker
-    return char == fence[0] and length >= fence[1] and rest.strip(" \t") == ""
+def _closes_fence(marker: tuple[str, str], fence: str) -> bool:
+    run, rest = marker
+    return run[0] == fence[0] and len(run) >= len(fence) and rest.strip(" \t") == ""
 
 
 def prose_lines(body: str):
@@ -198,8 +193,8 @@ def prose_lines(body: str):
             if marker is not None and _closes_fence(marker, fence):
                 fence = None
             continue
-        if marker is not None and _opens_fence(marker):
-            fence = marker[:2]
+        if marker is not None:
+            fence = marker[0]
             continue
         if line.startswith(("    ", "\t")):
             continue
@@ -221,8 +216,8 @@ def computation_fences(body: str) -> int:
             if marker is not None and _closes_fence(marker, fence):
                 fence = None
             continue
-        if marker is not None and _opens_fence(marker):
-            fence = marker[:2]
+        if marker is not None:
+            fence = marker[0]
             if level is not None:
                 count += 1
             continue
