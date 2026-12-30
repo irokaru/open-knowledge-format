@@ -165,17 +165,41 @@ def starts_with_frontmatter(text: str) -> bool:
     return bool(lines) and lines[0].rstrip("\r") == "---"
 
 
+def _fence_marker(line: str) -> tuple[str, int, str] | None:
+    """Return (character, run length, remainder) for a fence-like line."""
+    # Keep the existing lstrip-based indentation handling; container-aware
+    # CommonMark indentation is a separate limitation.
+    stripped = line.lstrip()
+    if not stripped or stripped[0] not in "`~":
+        return None
+    char = stripped[0]
+    length = len(stripped) - len(stripped.lstrip(char))
+    if length < 3:
+        return None
+    return char, length, stripped[length:]
+
+
+def _opens_fence(marker: tuple[str, int, str]) -> bool:
+    char, _, rest = marker
+    return char == "~" or "`" not in rest
+
+
+def _closes_fence(marker: tuple[str, int, str], fence: tuple[str, int]) -> bool:
+    char, length, rest = marker
+    return char == fence[0] and length >= fence[1] and rest.strip(" \t") == ""
+
+
 def prose_lines(body: str):
     """Yield (offset, line) for body lines outside fenced and indented code."""
     fence = None
     for offset, line in enumerate(body.splitlines()):
-        stripped = line.lstrip()
-        if fence is None and stripped.startswith(("```", "~~~")):
-            fence = stripped[:3]
-            continue
+        marker = _fence_marker(line)
         if fence is not None:
-            if stripped.startswith(fence):
+            if marker is not None and _closes_fence(marker, fence):
                 fence = None
+            continue
+        if marker is not None and _opens_fence(marker):
+            fence = marker[:2]
             continue
         if line.startswith(("    ", "\t")):
             continue
@@ -192,13 +216,13 @@ def computation_fences(body: str) -> int:
     count = 0
     fence = None
     for line in body.splitlines():
-        stripped = line.lstrip()
+        marker = _fence_marker(line)
         if fence is not None:
-            if stripped.startswith(fence):
+            if marker is not None and _closes_fence(marker, fence):
                 fence = None
             continue
-        if stripped.startswith(("```", "~~~")):
-            fence = stripped[:3]
+        if marker is not None and _opens_fence(marker):
+            fence = marker[:2]
             if level is not None:
                 count += 1
             continue
